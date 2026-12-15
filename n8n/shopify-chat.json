@@ -1,0 +1,562 @@
+{
+  "name": "Shopify store chat assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopify-chat",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "={{ $env.STORE_ORIGIN }}"
+        }
+      },
+      "id": "82351312-0d1c-5efe-8f0d-eb812b0aa8b3",
+      "name": "Chat message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "6eb1a62e-dfba-5b65-8887-a4313125f59b"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The widget posts { message, history: [{role, text}] }. Order number and email may come from any earlier turn.\nconst b = $json.body || {};\nconst history = Array.isArray(b.history) ? b.history.slice(-10) : [];\nconst message = String(b.message || '').slice(0, 1000);\nconst all = [...history.filter(h => h.role === 'user').map(h => h.text), message].join('\\n');\nconst num = (all.match(/#\\s?(\\d{3,7})\\b/) || all.match(/order\\s*(?:no\\.?|number)?\\s*(\\d{3,7})\\b/i) || [])[1] || '';\nconst email = ((all.match(/[\\w.+-]+@[\\w-]+\\.[\\w.]+/g) || []).pop() || '').toLowerCase();\nreturn [{ json: { message, history, orderNumber: num, email } }];"
+      },
+      "id": "557e15c1-3176-5d7b-8906-46ea0866ce84",
+      "name": "Read message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.orderNumber && $json.email ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "eacde1ab-855c-5ef6-9427-c65cd1bdfa42",
+      "name": "Order number and email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://{{ $env.SHOP_DOMAIN }}/admin/api/2025-10/graphql.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'query($q: String!) { orders(first: 5, query: $q) { nodes { name email createdAt displayFinancialStatus statusPageUrl lineItems(first: 10) { nodes { title } } } } }', variables: { q: 'name:#' + $json.orderNumber + ' email:' + $json.email } }) }}",
+        "options": {}
+      },
+      "id": "9525dc67-103c-5b5d-baf9-040813695b63",
+      "name": "Shopify: find order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -120
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Shopify Admin token (X-Shopify-Access-Token)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Shopify search is only a filter. Check here that the order really has this number AND this email,\n// so the bot never shares details of somebody else's order.\nconst want = $('Read message').first().json;\nconst nodes = $json.data?.orders?.nodes || [];\nconst o = nodes.find(n => n.name.replace('#', '') === want.orderNumber && (n.email || '').toLowerCase() === want.email);\nreturn [{ json: { verified: !!o, order: o ? { name: o.name, email: o.email, createdAt: o.createdAt, status: o.displayFinancialStatus, items: o.lineItems.nodes.map(l => l.title), statusPageUrl: o.statusPageUrl } : null } }];"
+      },
+      "id": "2a4daa97-27d9-5054-98dd-50bb2ca36b24",
+      "name": "Keep verified order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.KB_MARKDOWN_URL }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "kb"
+            }
+          }
+        }
+      },
+      "id": "ee6c2b0a-9cf1-5bd4-af2e-87e77263b005",
+      "name": "Load help articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Same retrieval as the live demo: split '## Title' articles, score by idf-weighted word overlap, keep the top 3.\nconst retrieve = (kb, q) => {\n  const arts = kb.split(/^## /m).filter(Boolean).map(a => { const [t, ...b] = a.split('\\n'); return { title: t.trim(), body: b.join(' ').trim() }; });\n  const tok = s => (s.toLowerCase().match(/[\\p{L}\\p{N}]+/gu) || []).filter(w => w.length > 2);\n  const df = {}; arts.forEach(a => new Set(tok(a.title + ' ' + a.body)).forEach(w => df[w] = (df[w] || 0) + 1));\n  const qs = tok(q);\n  return arts.map(a => { const words = new Set(tok(a.title + ' ' + a.body)); let s = 0; qs.forEach(w => { if (words.has(w)) s += Math.log(1 + arts.length / df[w]); }); return { ...a, score: s }; })\n    .sort((x, y) => y.score - x.score).slice(0, 3).filter(a => a.score > 0);\n};\n\nconst m = $('Read message').first().json;\nconst v = $('Order number and email?').isExecuted && $('Keep verified order').isExecuted ? $('Keep verified order').first().json : { verified: false, order: null };\nconst asked = !!(m.orderNumber && m.email);\nconst arts = retrieve($json.kb, m.message);\nconst tool = {\n  name: 'chat_reply',\n  description: 'Reply to the store visitor and choose the next action.',\n  input_schema: { type: 'object', properties: {\n    reply: { type: 'string', description: 'Reply to show in the chat, 1-3 short sentences, in the language of the visitor.' },\n    action: { type: 'string', enum: ['answer', 'ask_order', 'resend_download', 'refund_handoff', 'handoff', 'off_topic'] },\n    source: { type: 'string', description: 'Title of the help article used, or empty.' },\n    handoff_summary: { type: 'string', description: 'One line for the team when action is a handoff.' }\n  }, required: ['reply', 'action', 'source'] }\n};\nconst system = `You are the support assistant of ${$env.STORE_NAME}, a Shopify store selling digital downloads.\nRules:\n- Answer questions about policies, licenses, files and prices ONLY from the help articles below. Never invent prices, dates or policies. If the articles don't cover it, use action \"handoff\" and say a person will reply by email (ask for the email if you don't have it).\n- Order-specific questions (missing download, order status, refunds) need a verified order. If VERIFIED ORDER is null, use action \"ask_order\" and ask for the order number and checkout email. Never reveal anything about an order that is not verified.\n- If the order is verified and the visitor can't find the download, use \"resend_download\".\n- Never promise or give refunds. Refund requests with a verified order use \"refund_handoff\"; say a person decides and replies by email within one working day.\n- Anything unrelated to the store (coding, homework, general chat) uses \"off_topic\" with a polite one-line refusal.\n- If the visitor asks for a person or is upset, use \"handoff\".`;\nconst user = `HELP ARTICLES:\\n${arts.map(a => `## ${a.title}\\n${a.body}`).join('\\n\\n') || '(none matched)'}\\n\\nVERIFIED ORDER: ${JSON.stringify(v.order)}${asked && !v.verified ? '\\n(The visitor gave an order number and email that do not match any order.)' : ''}\\n\\nCONVERSATION:\\n${m.history.map(h => `${h.role}: ${h.text}`).join('\\n')}\\nuser: ${m.message}`;\nreturn [{ json: { verified: v.verified, order: v.order, email: m.email, sources: arts.map(a => a.title), claudeRequest: { model: $env.ANTHROPIC_MODEL, max_tokens: 500, system, tools: [tool], tool_choice: { type: 'tool', name: 'chat_reply' }, messages: [{ role: 'user', content: user }] } } }];"
+      },
+      "id": "9235961d-99a8-5299-bcea-7c01bdd2783e",
+      "name": "Build Claude request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claudeRequest) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "683e4deb-20c0-5bcd-b25e-1818c57c96d2",
+      "name": "Claude: reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Read Claude's tool call and enforce the guardrails in code as well, not only in the prompt.\nconst prev = $('Build Claude request').first().json;\nconst call = ($json.content || []).find(c => c.type === 'tool_use');\nlet d = call ? call.input : { reply: 'Sorry, something went wrong. Could you send that again?', action: 'answer', source: '' };\nif (['resend_download', 'refund_handoff'].includes(d.action) && !prev.verified) d = { ...d, action: 'ask_order', reply: \"I can help with that. What's your order number and the email you used at checkout?\" };\nreturn [{ json: { ...d, order: prev.verified ? prev.order : null, email: prev.email } }];"
+      },
+      "id": "670c7b9f-ef7f-5582-a15f-4e1093a1eb54",
+      "name": "Check reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "resend_download",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "resend_download"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "refund_handoff",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "refund_handoff"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "handoff",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "handoff"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "other"
+        }
+      },
+      "id": "cbd2f23d-b938-5824-bba6-0b06af6bec82",
+      "name": "Next step",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1980,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.order.email }}",
+        "subject": "=Your downloads from {{ $env.STORE_NAME }} ({{ $json.order.name }})",
+        "emailType": "text",
+        "message": "=Hi,\n\nHere is the page with your downloads for order {{ $json.order.name }} ({{ $json.order.items.join(', ') }}):\n{{ $json.order.statusPageUrl }}\n\nIf this email lands in spam, please mark it as not spam so future orders arrive in your inbox.\n\n{{ $env.STORE_NAME }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ea82f25a-b282-507d-8a77-310d5583b932",
+      "name": "Gmail: send download page",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2200,
+        -200
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.SLACK_SUPPORT_CHANNEL }}"
+        },
+        "text": "={{ $json.action === 'refund_handoff' ? ':money_with_wings: Refund request from chat' : ':wave: Chat needs a person' }}: {{ $json.handoff_summary || $('Read message').first().json.message }}\nOrder: {{ $json.order ? $json.order.name + ' (' + $json.order.items.join(', ') + ')' : 'not verified' }}\nCustomer email: {{ $json.email || 'not given yet' }}",
+        "otherOptions": {}
+      },
+      "id": "0e6282c1-075c-5cbe-9166-87233ee6e7cc",
+      "name": "Slack: tell the team",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2200,
+        0
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.SUPPORT_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "chat_handoffs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "time": "={{ $now.toISO() }}",
+            "email": "={{ $('Check reply').item.json.email }}",
+            "order": "={{ $('Check reply').item.json.order?.name || '' }}",
+            "type": "={{ $('Check reply').item.json.action }}",
+            "summary": "={{ $('Check reply').item.json.handoff_summary || '' }}"
+          },
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "15139b0f-d836-5b66-b326-ddf8e9fb8d97",
+      "name": "Log handoff",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2420,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $('Check reply').item.json.reply, source: $('Check reply').item.json.source || '' }) }}",
+        "options": {}
+      },
+      "id": "b6eb4972-2661-5a3d-b287-e400716a425a",
+      "name": "Reply to widget",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Chat message": {
+      "main": [
+        [
+          {
+            "node": "Read message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read message": {
+      "main": [
+        [
+          {
+            "node": "Order number and email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order number and email?": {
+      "main": [
+        [
+          {
+            "node": "Shopify: find order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load help articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: find order": {
+      "main": [
+        [
+          {
+            "node": "Keep verified order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep verified order": {
+      "main": [
+        [
+          {
+            "node": "Load help articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load help articles": {
+      "main": [
+        [
+          {
+            "node": "Build Claude request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Claude request": {
+      "main": [
+        [
+          {
+            "node": "Claude: reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: reply": {
+      "main": [
+        [
+          {
+            "node": "Check reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reply": {
+      "main": [
+        [
+          {
+            "node": "Next step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next step": {
+      "main": [
+        [
+          {
+            "node": "Gmail: send download page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: tell the team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: tell the team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply to widget",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: send download page": {
+      "main": [
+        [
+          {
+            "node": "Reply to widget",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: tell the team": {
+      "main": [
+        [
+          {
+            "node": "Log handoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log handoff": {
+      "main": [
+        [
+          {
+            "node": "Reply to widget",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

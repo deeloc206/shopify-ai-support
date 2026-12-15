@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shopify AI Support · live demo</title>
+<meta name="description" content="An AI support agent for a Shopify store: a chat widget that answers from your help pages and checks orders, and an email assistant that resends downloads, drafts replies and sends refunds to Slack for approval.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0c0f13);--ink:light-dark(#0f172a,#e8ecf1);--mute:light-dark(#5b6576,#98a2b3);--card:light-dark(#ffffff,#151a21);--line:light-dark(#e3e7ed,#262d37);--soft:light-dark(#f1f4f8,#1c222b);--acc:#5b45d6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.top{border-bottom:1px solid var(--line);background:var(--card)}
+.top .wrap{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:60px;flex-wrap:wrap}
+.brand{font-weight:600;text-decoration:none;display:flex;gap:10px;align-items:center}
+.brand i{width:28px;height:28px;border-radius:8px;background:var(--acc);display:grid;place-items:center;color:#fff;font-style:normal;font-size:15px}
+.links{display:flex;gap:6px;flex-wrap:wrap}.links a{font-size:14px;text-decoration:none;color:var(--mute);padding:8px 10px;border-radius:8px}.links a:hover{background:var(--soft);color:var(--ink)}
+.links a.gh{color:var(--ink);border:1px solid var(--line)}
+.hero{padding-top:44px;padding-bottom:18px}
+.eyebrow{font-size:13px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.06em;margin:0 0 8px}
+.hero h1{font-size:clamp(30px,4.6vw,46px);line-height:1.08;letter-spacing:-.02em;margin:0 0 12px;max-width:22ch}
+.hero p.lede{font-size:18px;color:var(--mute);max-width:62ch;margin:0 0 18px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:0}
+.flow li{font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.flow li b{color:var(--acc);margin-right:6px}
+main.wrap{padding-bottom:24px}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;padding:22px 0 10px}
+.feat div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.feat b{display:block;margin-bottom:4px}
+.feat p{margin:0;color:var(--mute);font-size:15px}
+footer{border-top:1px solid var(--line);margin-top:28px}
+footer .wrap{padding:18px 20px 36px;font-size:14px;color:var(--mute);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+a{color:inherit}
+button,select{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 12px;min-height:44px}
+button:disabled{opacity:.6;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+h2{font-size:26px;line-height:1.1;margin:0 0 6px;font-weight:600}
+h3{font-size:15px;margin:16px 0 6px;font-weight:600}
+h3:first-child{margin-top:0}
+.mute{color:var(--mute)}
+small{display:block;font-size:12px;color:var(--mute);margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips button{font-size:14px;border-radius:999px;padding:6px 12px;min-height:36px}
+ul.plain{list-style:none;margin:0;padding:0;font-size:14px}ul.plain li{padding:6px 0;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:500;color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+pre.code{background:#111214;color:#e9eaec;padding:12px;border-radius:8px;font-size:12.5px;white-space:pre;overflow-x:auto;max-height:280px;margin:0}
+.part{display:flex;gap:12px;align-items:baseline;margin:30px 0 12px;flex-wrap:wrap}
+.part b{font-size:13px;font-weight:600;color:#fff;background:var(--acc);border-radius:999px;padding:3px 10px}
+.part h2{margin:0}.part span{color:var(--mute);font-size:15px;flex-basis:100%}
+/* store mockup + chat widget */
+.site{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.site-top{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#1f3d2b;color:#f4efe3;flex-wrap:wrap;gap:8px}
+.site-top b{font-size:18px;letter-spacing:.01em}.site-top span{font-size:13px;opacity:.85}
+.site-body{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.3fr)}
+@media(max-width:640px){.site-body{grid-template-columns:minmax(0,1fr)}.store{display:none}}
+.store{padding:16px;background:linear-gradient(165deg,#f4efe3,#e7dcc4);color:#1f3d2b;display:flex;flex-direction:column;gap:10px}
+.prod{background:#fffdf8;border-radius:10px;padding:10px;display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 10px;align-items:center;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.prod i{grid-row:span 2;width:44px;height:44px;border-radius:8px;display:grid;place-items:center;font-style:normal;font-weight:700;color:#fff;font-size:13px}
+.prod b{font-size:14px;line-height:1.2}.prod span{font-size:13px;color:#56664f}
+.store p{margin:auto 0 0;font-size:13px}
+.widget{display:flex;flex-direction:column;border-left:1px solid var(--line)}
+.w-head{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600;display:flex;gap:8px;align-items:center}
+.w-head i{width:8px;height:8px;border-radius:50%;background:#22c55e}
+#c-msgs{height:360px;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:90%;padding:8px 11px;border-radius:12px;font-size:15px;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:#1f3d2b;color:#f4efe3}.m.bot{align-self:flex-start;background:var(--soft)}
+.m small{font-size:11.5px}
+.c-in{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line)}
+.c-in input{flex:1;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:22px;padding:10px 14px;background:var(--card);color:var(--ink);min-height:44px}
+.ok-b{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#d1fae5;color:#065f46;margin-left:6px}
+.no-b{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#fde68a;color:#5c3b00;margin-left:6px}
+#c-hits li{position:relative;padding:6px 8px;border:0;margin-bottom:4px;border-radius:6px;overflow:hidden;background:var(--soft)}
+#c-hits li span{position:absolute;inset:0 auto 0 0;background:light-dark(#e4defb,#2e2463);z-index:0}
+#c-hits li b{position:relative;margin-right:6px}#c-hits li em{position:relative;font-style:normal;color:var(--mute)}
+#c-hits li.hit{outline:2px solid var(--acc)}
+details.kb{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}details.kb summary{cursor:pointer;font-weight:600;font-size:15px}
+#c-kb{width:100%;min-height:200px;font:13px/1.5 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--soft);color:var(--ink);margin-top:8px}
+/* inbox */
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 14px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stats b{display:block;font-size:24px;line-height:1.1}.stats span{font-size:13px;color:var(--mute)}
+.inbox{list-style:none;margin:0;padding:0}
+.inbox li{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:start}
+.inbox li:hover{background:var(--soft)}
+.inbox li.sel{background:var(--soft);box-shadow:inset 3px 0 0 var(--acc)}
+.inbox b{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.inbox .meta{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.inbox .st{grid-row:span 2;align-self:center}
+.tag{font-style:normal;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--soft);white-space:nowrap;display:inline-block}
+.tag.auto{background:#065f46;color:#fff}.tag.draft{background:#dbeafe;color:#1e3a8a}.tag.appr{background:#fde68a;color:#5c3b00}.tag.human{background:#fecaca;color:#7f1d1d}.tag.skip{background:#3a3d42;color:#e9eaec}.tag.done{background:var(--acc);color:#fff}.tag.wait{background:var(--soft);color:var(--mute)}
+.decision{border-radius:10px;padding:12px;margin:0 0 12px;background:var(--soft);font-size:15px}
+.decision b{display:block;margin-bottom:2px}
+.fields{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:4px 10px;font-size:14px;margin:6px 0 0}
+.fields dt{color:var(--mute)}.fields dd{margin:0;overflow-wrap:anywhere}
+.checks{list-style:none;padding:0;margin:0;font-size:14px}
+.checks li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px;padding:4px 0;border-bottom:1px solid var(--line)}
+.checks li span.d{grid-column:2;font-size:12px;color:var(--mute)}
+.ok{color:#047857;font-weight:700}.bad{color:#b45309;font-weight:700}
+.mail{white-space:pre-wrap;font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;background:var(--soft);padding:12px;border-radius:8px;margin:0;border-left:3px solid var(--acc)}
+.mail.orig{border-left-color:var(--line)}
+.slack{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:6px;background:light-dark(#fff,#1a1d21)}
+.slack .who{display:flex;gap:8px;align-items:center;font-size:14px}.slack .who i{width:26px;height:26px;border-radius:6px;background:#4a154b;color:#fff;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:700}
+.slack .who span{color:var(--mute);font-size:12px}
+.slack p{margin:6px 0 0;font-size:14px;white-space:pre-wrap}
+.slack .row{margin-top:8px}.slack .row button{min-height:36px;padding:6px 12px;font-size:14px}
+.slack .yes{background:#007a5a;border-color:#007a5a;color:#fff;font-weight:600}
+.tabs{display:flex;gap:6px;margin:12px 0 8px;flex-wrap:wrap}.tabs button{min-height:36px;padding:6px 12px;font-size:14px}.tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.setrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+.setrow label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.setrow input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.wide{margin-top:20px}
+</style>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<div class="top"><div class="wrap"><a class="brand" href="./"><i>S</i>Shopify AI Support</a><nav class="links" aria-label="Other demos"><a href="https://deeloc206.github.io/ai-support-chatbot/">AI Support Chatbot</a><a href="https://deeloc206.github.io/invoice-ai-intake/">AI Invoice Intake</a><a class="gh" href="https://github.com/deeloc206/shopify-ai-support">View code on GitHub</a></nav></div></div>
+<div class="wrap hero"><p class="eyebrow">AI automation · Shopify customer support</p><h1>An AI support agent for your Shopify store, in chat and email</h1><p class="lede">Customers get their download links, license answers and order help in seconds, by chat on your store or by email. Refunds and tricky cases still go to you in Slack, with the order details and a reply already written.</p><p class="for"><b>For:</b> Shopify stores, especially ones selling digital downloads, templates, fonts, presets or courses</p><ol class="flow"><li><b>1</b>Customer writes in chat or by email</li><li><b>2</b>AI finds the order in Shopify</li><li><b>3</b>Answers from your help pages or resends the download</li><li><b>4</b>Refunds go to a person in Slack</li></ol><section class="guide" id="guide" aria-label="Guided demo"></section></div>
+<main class="wrap">
+
+<div class="part"><b>Part 1</b><h2>Chat on the store</h2><span>A widget on the store answers from the help articles and checks orders, but only after the customer gives a matching order number and email.</span></div>
+<div class="grid">
+  <div>
+    <div class="site">
+      <div class="site-top"><b>Fernleaf Studio</b><span>Planners · Presets · Fonts</span></div>
+      <div class="site-body">
+        <div class="store" aria-hidden="true">
+          <div class="prod"><i style="background:#2f6b3f">PDF</i><b>2027 Daily Planner</b><span>$12 · instant download</span></div>
+          <div class="prod"><i style="background:#8a5a3c">LR</i><b>Moody Film Presets</b><span>$29 · Lightroom</span></div>
+          <div class="prod"><i style="background:#2b4c7e">Aa</i><b>Harbor Serif font</b><span>from $35 · licenses</span></div>
+          <div class="prod"><i style="background:#9b4f7a">CV</i><b>Wedding Invitation</b><span>$18 · Canva template</span></div>
+          <p>Digital downloads, delivered by email</p>
+        </div>
+        <div class="widget">
+          <div class="w-head"><i></i>Fernleaf help</div>
+          <div id="c-msgs" aria-live="polite"></div>
+          <form class="c-in" id="c-form"><input id="c-in" placeholder="Ask about an order, a download or a license" aria-label="Message to the store assistant" autocomplete="off"><button class="pri">Send</button></form>
+        </div>
+      </div>
+    </div>
+    <div class="chips" id="c-chips" aria-label="Example questions"><button>Where is my download link?</button><button>#1042, tom.becker@example.com</button><button>Can I use the Harbor Serif font in a client's logo?</button><button>Does the planner work with GoodNotes?</button><button>I bought the presets twice, refund please</button><button>Do you have the planner in Spanish?</button><button>Write my homework essay</button></div>
+    <p class="mute" style="font-size:13px;margin:8px 0 0">Sample orders to try: #1042 tom.becker@example.com, #1044 lucas.moreau@example.com, #1046 emma.w@example.com</p>
+  </div>
+  <div class="card" id="c-side">
+    <h2>What happens behind the chat</h2>
+    <h3 id="c-lk-h">Shopify order lookup</h3>
+    <div id="c-lookup"><p class="mute" style="font-size:14px;margin:0">No lookup yet. The bot only searches Shopify after it has both the order number and the checkout email.</p></div>
+    <h3>Help articles matched to the last question</h3><ul class="plain" id="c-hits"><li class="mute">Ask a question</li></ul>
+    <h3>Sent to the team in Slack</h3><ul class="plain" id="c-team"><li class="mute">Nothing yet</li></ul>
+    <details class="kb"><summary>Help articles · edit them and ask again</summary><textarea id="c-kb" spellcheck="false" aria-label="Help articles"></textarea><div class="row"><button id="c-restore">Restore sample articles</button><span class="mute" style="font-size:13px">Each article starts with ## Title</span></div></details>
+  </div>
+</div>
+
+<div class="part"><b>Part 2</b><h2>Support emails</h2><span>Every new email in the support inbox is read, matched to its Shopify order and answered, drafted or sent to a person.</span></div>
+<div class="stats" aria-live="polite"><div><b id="s-all">0</b><span>emails processed</span></div><div><b id="s-auto">0</b><span>answered automatically</span></div><div><b id="s-draft">0</b><span>drafts to check</span></div><div><b id="s-appr">0</b><span>refunds for approval</span></div><div><b id="s-human">0</b><span>need a person</span></div></div>
+<div class="grid">
+  <div class="card" style="padding:0;overflow:hidden">
+    <div class="row" style="padding:12px 12px 0;margin:0;justify-content:space-between"><h2 style="margin:0">Support inbox</h2><div class="row" style="margin:0"><button class="pri" id="run">Process inbox</button><button id="reset">Reset</button></div></div>
+    <div class="setrow" style="padding:6px 12px 8px"><label><input type="checkbox" id="auto" checked> Send safe replies automatically</label><span class="mute">(download resends and fully covered answers; everything else is a draft)</span></div>
+    <ul class="inbox" id="inbox"></ul>
+  </div>
+  <div class="card" id="d-card">
+    <div class="row" style="justify-content:space-between;margin:0;align-items:flex-start"><h2 id="d-title">Pick an email</h2><span id="d-tag"></span></div>
+    <div id="detail"><p class="mute">Process the inbox, then open any email to see how the AI read it, what it found in Shopify and what it did.</p></div>
+  </div>
+</div>
+<div class="card wide">
+  <h2>Support log · Google Sheets</h2>
+  <p class="mute" style="font-size:14px;margin:4px 0 10px">Every email gets a row, so you can see what was answered automatically and what a person handled.</p>
+  <div class="scroll"><table><thead><tr><th>Time</th><th>From</th><th>Type</th><th>Order</th><th>What happened</th><th>Status</th></tr></thead><tbody id="log"><tr><td colspan="6" class="mute">Empty</td></tr></tbody></table></div>
+</div>
+
+<section class="ba" aria-label="Before and after"><div class="before"><p class="sec-h">Today</p><h2>Without it</h2><ul><li>Most emails are the same few questions: where is my link, can I use this, can I get a refund</li><li>Someone looks up every order in Shopify by hand before replying</li><li>Customers wait until the next working day for a download they already paid for</li></ul></div><div class="after"><p class="sec-h">With this automation</p><h2>With it</h2><ul><li>Download links and common answers go out in seconds, day and night</li><li>Every reply is based on the real order and your own help pages</li><li>Refunds and upset customers reach you in Slack with the facts and a reply ready</li></ul></div></section>
+<section class="how"><p class="sec-h">Setup</p><h2>How it would work in your store</h2><p>The same two workflows run on your Shopify store, inbox and Slack.</p><ol><li><b><i>1</i>Your help content</b><span>Send your FAQ, refund policy and license terms. They become the help articles the AI answers from, and you can edit them any time.</span></li><li><b><i>2</i>Connect</b><span>A Shopify custom app with read access to orders, your support Gmail and a Slack channel for approvals.</span></li><li><b><i>3</i>Your rules</b><span>Choose what may be sent automatically, what stays a draft, and who approves refunds.</span></li><li><b><i>4</i>Test and go live</b><span>We run last month's emails through it in draft mode and compare with your real replies before anything is sent automatically.</span></li></ol><p class="need"><b>You will need:</b> a Shopify store, the support email inbox (Gmail or Google Workspace), Slack, and an AI account (Claude or OpenAI).</p></section>
+<div class="feat"><div><b>Checks the order first</b><p>The bot shares order details only when the order number and checkout email match. Emails are matched to orders by the sender's address.</p></div><div><b>No made-up answers</b><p>Policies, licenses and prices come only from your help articles. If nothing fits, a person gets the question.</p></div><div><b>You stay in control</b><p>Refunds are always decided by a person in Slack. Anything unusual is saved as a Gmail draft, not sent.</p></div><div><b>Stack</b><p>n8n, Shopify Admin API, Gmail, Slack, Google Sheets, Claude or OpenAI. The chat widget is one script tag in your Shopify theme.</p></div></div>
+</main>
+<footer><div class="wrap"><span>Demo project with sample data: the store, orders, customers and emails are made up. In this static demo the replies come from a built-in rules and retrieval engine, so it works without API keys; the production version runs the same flow in n8n with Claude or OpenAI, the Shopify Admin API, Gmail and Slack.</span><span>Built by Alexandr B.</span></div></footer>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+<script>
+window.GUIDE = {
+ intro: "Watch the chat help a buyer and pass on a refund, then see 9 support emails handled and a refund approved in Slack.",
+ end: "That is the whole flow. Now ask the store chat your own question, or open any email in the inbox.",
+ yours: "#c-in",
+ reset: async () => { window.APP.reset(); },
+ steps: [
+  { title: "A buyer can't find the download", doing: "Checking the order in Shopify…", run: async h => { await h.send('#c-form', '#c-in', 'Where is my download link?', '#c-msgs'); await h.sleep(700); await h.send('#c-form', '#c-in', '#1042, tom.becker@example.com', '#c-msgs'); }, show: ['.widget', '#c-lookup'], note: "The bot asked for the order number and the checkout email, found the paid order in Shopify and resent the download page. Without a matching email it shares nothing." },
+  { title: "A license question", doing: "Searching the help articles…", run: async h => { await h.send('#c-form', '#c-in', "Can I use the Harbor Serif font in a client's logo?", '#c-msgs'); }, show: ['.widget', '#c-hits'], note: "It answered from the Font licenses article and named the source. It never makes up policies or prices." },
+  { title: "A refund goes to a person", doing: "Checking the order…", run: async h => { await h.send('#c-form', '#c-in', 'I bought the presets twice, refund please', '#c-msgs'); await h.sleep(700); await h.send('#c-form', '#c-in', '#1046 emma.w@example.com', '#c-msgs'); }, show: ['.widget', '#c-team'], note: "The bot doesn't give refunds itself. It spotted the double purchase and sent the request to the team in Slack with the order details." },
+  { title: "9 support emails arrive", doing: "Reading the inbox…", run: async h => { h.click('#run'); await h.until(() => !document.querySelector('#run').disabled); }, show: () => document.querySelector('#s-all').parentElement.parentElement, note: "3 were answered automatically, 1 reply is a draft to check, 2 refunds wait for approval, 2 need a person and a sales pitch was skipped." },
+  { title: "You approve a refund in Slack", doing: "Approving…", run: async h => { h.click('#inbox li[data-id="2"]'); await h.sleep(1500); h.click('#detail [data-act="approve"]'); await h.sleep(400); }, show: ['#d-card', '#log'], note: "One click on Approve refunds the duplicate order in Shopify, sends the customer a reply and updates the log." }
+ ]
+};
+</script>
+<script src="guide.js"></script>
+</body>
+</html>

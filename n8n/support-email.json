@@ -1,0 +1,834 @@
+{
+  "name": "Shopify support inbox: Gmail, Shopify, Slack approvals",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "in:inbox -label:ai-handled -from:me"
+        },
+        "options": {}
+      },
+      "id": "b26ffb09-d3b6-50f4-b540-dee70850550f",
+      "name": "New support email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per new email. Keep what the next steps need.\nreturn $input.all().map(i => {\n  const j = i.json;\n  const fromRaw = j.from?.value?.[0] || {};\n  const text = (j.text || j.textPlain || j.snippet || '').slice(0, 6000);\n  return { json: { messageId: j.id, threadId: j.threadId, from: (fromRaw.address || '').toLowerCase(), name: fromRaw.name || '', subject: j.subject || '', text, orderNumbers: [...new Set((j.subject + ' ' + text).match(/\\b\\d{4,7}\\b/g) || [])] } };\n});"
+      },
+      "id": "dcf32788-a60e-50c3-b1e7-c7d1cdadd68a",
+      "name": "Read email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://{{ $env.SHOP_DOMAIN }}/admin/api/2025-10/graphql.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'query($q: String!) { orders(first: 10, sortKey: CREATED_AT, reverse: true, query: $q) { nodes { id name email createdAt displayFinancialStatus statusPageUrl totalPriceSet { shopMoney { amount currencyCode } } lineItems(first: 10) { nodes { title } } transactions(first: 5) { id kind status gateway } } } }', variables: { q: 'email:' + $json.from } }) }}",
+        "options": {}
+      },
+      "id": "89a41566-78dd-55f3-b025-d90ab9129eea",
+      "name": "Shopify: orders for this email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Shopify Admin token (X-Shopify-Access-Token)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.KB_MARKDOWN_URL }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "kb"
+            }
+          }
+        }
+      },
+      "id": "ee6c2b0a-9cf1-5bd4-af2e-87e77263b005",
+      "name": "Load help articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// Same retrieval as the live demo: split '## Title' articles, score by idf-weighted word overlap, keep the top 3.\nconst retrieve = (kb, q) => {\n  const arts = kb.split(/^## /m).filter(Boolean).map(a => { const [t, ...b] = a.split('\\n'); return { title: t.trim(), body: b.join(' ').trim() }; });\n  const tok = s => (s.toLowerCase().match(/[\\p{L}\\p{N}]+/gu) || []).filter(w => w.length > 2);\n  const df = {}; arts.forEach(a => new Set(tok(a.title + ' ' + a.body)).forEach(w => df[w] = (df[w] || 0) + 1));\n  const qs = tok(q);\n  return arts.map(a => { const words = new Set(tok(a.title + ' ' + a.body)); let s = 0; qs.forEach(w => { if (words.has(w)) s += Math.log(1 + arts.length / df[w]); }); return { ...a, score: s }; })\n    .sort((x, y) => y.score - x.score).slice(0, 3).filter(a => a.score > 0);\n};\n\nconst mail = $('Read email').item.json;\nconst orders = ($('Shopify: orders for this email').item.json.data?.orders?.nodes || []).map(o => ({\n  id: o.id, name: o.name, createdAt: o.createdAt, status: o.displayFinancialStatus, total: o.totalPriceSet?.shopMoney?.amount, currency: o.totalPriceSet?.shopMoney?.currencyCode,\n  items: o.lineItems.nodes.map(l => l.title), statusPageUrl: o.statusPageUrl,\n  saleTransaction: (o.transactions || []).find(t => ['SALE', 'CAPTURE'].includes(t.kind) && t.status === 'SUCCESS') || null\n}));\nconst arts = retrieve($('Load help articles').item.json.kb, mail.subject + '\\n' + mail.text);\nconst tool = {\n  name: 'support_decision',\n  description: 'Classify the email, pick the order it is about and write the reply.',\n  input_schema: { type: 'object', properties: {\n    category: { type: 'string', enum: ['download_problem', 'refund_request', 'license_question', 'product_question', 'complaint', 'sales_pitch', 'other'] },\n    confidence: { type: 'number', description: '0-100' },\n    order_name: { type: ['string', 'null'], description: 'Order name like #1042, only from SHOPIFY ORDERS' },\n    reply: { type: 'string', description: 'Full reply email in the customer language, signed by ' + $env.SIGNATURE_NAME + '. Empty for sales_pitch.' },\n    answer_fully_covered: { type: 'boolean', description: 'true only if every fact in the reply comes from the help articles or the order data' },\n    mentions_price: { type: 'boolean' },\n    angry: { type: 'boolean' },\n    refund: { type: ['object', 'null'], properties: { recommend: { type: 'string', enum: ['approve', 'decline'] }, reason: { type: 'string' }, amount: { type: 'number' } } },\n    reply_if_declined: { type: ['string', 'null'] }\n  }, required: ['category', 'confidence', 'order_name', 'reply', 'answer_fully_covered', 'mentions_price', 'angry', 'refund'] }\n};\nconst system = `You handle the support inbox of ${$env.STORE_NAME}, a Shopify store selling digital downloads.\n- Use ONLY the help articles and the Shopify orders below. Never invent policies, prices or order details.\n- For a missing download with a paid order, the reply gives the order's statusPageUrl, where the downloads are.\n- Refunds: never promise one. Fill \"refund\" with your recommendation by the refund policy (duplicate purchases and files never downloaded within ${$env.REFUND_DAYS || 14} days are usually approved). \"reply\" is the email if approved, \"reply_if_declined\" the email if declined.\n- If no order matches the sender, ask for the order number.\n- Sales pitches and newsletters: category sales_pitch, empty reply.\n- Short, warm, plain replies. No markdown.`;\nconst user = `EMAIL from ${mail.name} <${mail.from}>\\nSubject: ${mail.subject}\\n\\n${mail.text}\\n\\nSHOPIFY ORDERS FOR THIS SENDER:\\n${JSON.stringify(orders, null, 1)}\\n\\nHELP ARTICLES:\\n${arts.map(a => `## ${a.title}\\n${a.body}`).join('\\n\\n') || '(none matched)'}`;\nreturn { json: { mail, orders, sources: arts.map(a => a.title), claudeRequest: { model: $env.ANTHROPIC_MODEL, max_tokens: 1200, system, tools: [tool], tool_choice: { type: 'tool', name: 'support_decision' }, messages: [{ role: 'user', content: user }] } } };"
+      },
+      "id": "9235961d-99a8-5299-bcea-7c01bdd2783e",
+      "name": "Build Claude request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claudeRequest) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "7a2c53ee-fec1-507f-93d7-35fad6bf4898",
+      "name": "Claude: classify and draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Your rules, applied in code: what may be sent automatically, what stays a draft, what needs a person.\nconst prev = $('Build Claude request').item.json;\nconst call = ($json.content || []).find(c => c.type === 'tool_use');\nconst d = call ? call.input : { category: 'other', confidence: 0, reply: '', answer_fully_covered: false, mentions_price: false, angry: false, refund: null };\nconst order = prev.orders.find(o => o.name === d.order_name) || null; // only orders that really belong to the sender\nconst autoSend = ($env.AUTO_SEND || 'true') === 'true';\nlet route, why;\nif (d.category === 'sales_pitch') { route = 'skip'; why = 'Sales pitch'; }\nelse if (d.angry || d.category === 'complaint') { route = 'person'; why = 'Upset customer'; }\nelse if (d.category === 'refund_request' && order && d.refund) { route = 'approval'; why = 'Refunds are decided by a person'; }\nelse if (d.confidence < 80 || !d.answer_fully_covered) { route = 'person'; why = 'Not sure or not covered by the help articles'; }\nelse if (d.mentions_price || !order && d.category !== 'product_question') { route = 'draft'; why = d.mentions_price ? 'Mentions a price' : 'No matching order'; }\nelse if (autoSend && ['download_problem', 'product_question'].includes(d.category) && (d.category === 'product_question' || order.status === 'PAID')) { route = 'send'; why = 'Safe reply'; }\nelse { route = 'draft'; why = 'Auto-send is off for this type'; }\nconst refund = route === 'approval' ? {\n  amount: d.refund.amount || Number(order.total), recommend: d.refund.recommend, reason: d.refund.reason,\n  mutation: { query: 'mutation refundCreate($input: RefundInput!) { refundCreate(input: $input) { refund { id } userErrors { field message } } }',\n    variables: { input: { orderId: order.id, notify: true, note: 'Approved in Slack', transactions: order.saleTransaction ? [{ orderId: order.id, parentId: order.saleTransaction.id, kind: 'REFUND', gateway: order.saleTransaction.gateway, amount: String(d.refund.amount || order.total) }] : [] } } }\n} : null;\nreturn { json: { ...prev.mail, category: d.category, confidence: d.confidence, order: order ? order.name : '', reply: d.reply, replyIfDeclined: d.reply_if_declined || '', route, why, refund } };"
+      },
+      "id": "a7592197-6208-5bdf-b9d4-681b0183863f",
+      "name": "Apply your rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "send",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "send"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "draft",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "draft"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "approval",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approval"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "person",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "person"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "skip",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skip"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "371a6611-6a6b-569d-a1af-1c957e7a0f5d",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "reply",
+        "messageId": "={{ $('Apply your rules').item.json.messageId }}",
+        "emailType": "text",
+        "message": "={{ $json.reply }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ba8be49e-ac81-5262-a21a-c05c139474b3",
+      "name": "Gmail: send reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1800,
+        -360
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $('Apply your rules').item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.reply }}",
+        "options": {
+          "threadId": "={{ $('Apply your rules').item.json.threadId }}",
+          "sendTo": "={{ $('Apply your rules').item.json.from }}"
+        }
+      },
+      "id": "fcc6d953-7104-58bb-a24c-858d42afba39",
+      "name": "Gmail: save draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1800,
+        -180
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.SLACK_APPROVALS_CHANNEL }}"
+        },
+        "message": "=Refund request from {{ $json.name }} <{{ $json.from }}> for {{ $json.order }}, {{ $json.refund.amount }}.\nAI suggests: {{ $json.refund.recommend }}. {{ $json.refund.reason }}\nCustomer wrote: {{ $json.text.slice(0, 400) }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve refund",
+            "disapproveLabel": "Decline"
+          }
+        },
+        "options": {}
+      },
+      "id": "77a6d94b-daf5-56f1-a34a-32062a7b4e6e",
+      "name": "Slack: approve refund?",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1800,
+        0
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.data?.approved === true ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "72132f40-250b-5819-a5ce-cbcee9c230c5",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2020,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://{{ $env.SHOP_DOMAIN }}/admin/api/2025-10/graphql.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Apply your rules').item.json.refund.mutation) }}",
+        "options": {}
+      },
+      "id": "b05694cd-c099-51e6-b167-f8c16424ca5c",
+      "name": "Shopify: create refund",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        -80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Shopify Admin token (X-Shopify-Access-Token)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "reply",
+        "messageId": "={{ $('Apply your rules').item.json.messageId }}",
+        "emailType": "text",
+        "message": "={{ $('Apply your rules').item.json.reply }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2d4c7895-8182-5e5b-8e43-da230cec89f1",
+      "name": "Gmail: send refund reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2460,
+        -80
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "reply",
+        "messageId": "={{ $('Apply your rules').item.json.messageId }}",
+        "emailType": "text",
+        "message": "={{ $('Apply your rules').item.json.replyIfDeclined }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "121a8144-d531-50e8-82d2-3b0c742283c0",
+      "name": "Gmail: send decline reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2240,
+        80
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.SLACK_SUPPORT_CHANNEL }}"
+        },
+        "text": "=:raising_hand: Needs a person: {{ $json.name }} <{{ $json.from }}>, \"{{ $json.subject }}\". Why: {{ $json.why }}. Order: {{ $json.order || 'none found' }}. A reply draft is in Gmail.",
+        "otherOptions": {}
+      },
+      "id": "dc1b48e1-c5fa-5af4-b46f-d13b891161ea",
+      "name": "Slack: needs a person",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1800,
+        200
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $('Apply your rules').item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Apply your rules').item.json.reply }}",
+        "options": {
+          "threadId": "={{ $('Apply your rules').item.json.threadId }}",
+          "sendTo": "={{ $('Apply your rules').item.json.from }}"
+        }
+      },
+      "id": "5b1f19a6-b21c-5e2b-94ed-9ddb4d36811e",
+      "name": "Gmail: draft for the person",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2020,
+        200
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.SUPPORT_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "support_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "time": "={{ $now.toISO() }}",
+            "from": "={{ $('Apply your rules').item.json.from }}",
+            "category": "={{ $('Apply your rules').item.json.category }}",
+            "order": "={{ $('Apply your rules').item.json.order }}",
+            "status": "={{ $('Apply your rules').item.json.route }}",
+            "why": "={{ $('Apply your rules').item.json.why }}"
+          },
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "ceb61b3e-97d5-54a5-abf6-58ebdbbfacb3",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2700,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Apply your rules').item.json.messageId }}",
+        "labelIds": "={{ [$env.GMAIL_HANDLED_LABEL_ID] }}"
+      },
+      "id": "340ec2ca-109a-5652-a112-73ebcbabed07",
+      "name": "Label as handled",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2920,
+        0
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "New support email": {
+      "main": [
+        [
+          {
+            "node": "Read email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read email": {
+      "main": [
+        [
+          {
+            "node": "Shopify: orders for this email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: orders for this email": {
+      "main": [
+        [
+          {
+            "node": "Load help articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load help articles": {
+      "main": [
+        [
+          {
+            "node": "Build Claude request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Claude request": {
+      "main": [
+        [
+          {
+            "node": "Claude: classify and draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: classify and draft": {
+      "main": [
+        [
+          {
+            "node": "Apply your rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply your rules": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Gmail: send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: save draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: approve refund?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: needs a person",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: send reply": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: save draft": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: approve refund?": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Shopify: create refund",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: send decline reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: create refund": {
+      "main": [
+        [
+          {
+            "node": "Gmail: send refund reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: send refund reply": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: send decline reply": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: needs a person": {
+      "main": [
+        [
+          {
+            "node": "Gmail: draft for the person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: draft for the person": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Label as handled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

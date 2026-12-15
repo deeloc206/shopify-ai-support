@@ -1,0 +1,37 @@
+/* guided demo, before/after and "how it works for you" blocks */
+.for{font-size:15px;margin:-6px 0 16px;color:var(--ink)}.for b{color:var(--acc)}
+.guide{margin:22px 0 6px;background:var(--card);border:2px solid var(--acc);border-radius:16px;padding:16px 18px}
+.g-top{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.g-top b{display:block;font-size:19px}.g-top span{color:var(--mute);font-size:15px}
+.g-btns{display:flex;gap:8px;flex-wrap:wrap}
+.g-play{font-size:17px;padding:10px 20px;animation:g-pulse 2.2s ease-out 3}
+@keyframes g-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}100%{box-shadow:0 0 0 16px transparent}}
+.g-list{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;counter-reset:g}
+.g-list li{display:flex;gap:8px;align-items:flex-start;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--soft);border:1px solid transparent;transition:background .2s,border-color .2s}
+.g-list li b{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--card);border:1px solid var(--line)}
+.g-list li.now{border-color:var(--acc);background:var(--card)}
+.g-list li.now b{background:var(--acc);border-color:var(--acc);color:#fff}
+.g-list li.done b{background:var(--acc);border-color:var(--acc);color:#fff;font-size:0}
+.g-list li.done b::after{content:"✓";font-size:12px}
+.g-bar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);border-top:3px solid var(--acc);box-shadow:0 -8px 24px rgba(0,0,0,.12)}
+.g-in{display:flex;gap:14px;align-items:center;justify-content:space-between;padding-top:12px;padding-bottom:12px;flex-wrap:wrap}
+.g-txt{flex:1 1 320px;min-width:0}.g-txt small{color:var(--acc);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.g-txt b{display:block;font-size:17px;line-height:1.3}.g-txt p{margin:2px 0 0;color:var(--mute);font-size:15px}
+.g-ctl{display:flex;gap:8px}
+body.g-on{padding-bottom:140px}
+.g-hl{outline:3px solid var(--acc)!important;outline-offset:4px;border-radius:10px;animation:g-glow 1.4s ease-out 2}
+@keyframes g-glow{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 45%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+@media (prefers-reduced-motion:reduce){.g-play,.g-hl{animation:none}}
+.ba{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:26px 0 0}
+.ba>div{border-radius:14px;padding:16px 18px;border:1px solid var(--line);background:var(--card)}
+.ba h2{font-size:18px;margin:0 0 8px}.ba ul{margin:0;padding-left:20px}.ba li{margin:4px 0}
+.ba .after{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+.ba .before h2{color:var(--mute)}
+.how{margin:26px 0 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.how h2{margin:0 0 4px;font-size:22px}.how>p{margin:0 0 12px;color:var(--mute)}
+.how ol{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.how li{background:var(--soft);border-radius:12px;padding:12px}
+.how li b{display:block;margin-bottom:4px}.how li b i{font-style:normal;color:var(--acc);margin-right:6px}
+.how li span{font-size:14px;color:var(--mute)}
+.how .need{margin:12px 0 0;font-size:14px}.how .need b{color:var(--ink)}
+.sec-h{font-size:13px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.06em;margin:0 0 6px}
